@@ -213,3 +213,7 @@ input:focus { border-color: var(--primary); background: rgba(255,255,255,0.08); 
 .group-header strong { white-space: nowrap; flex-shrink: 0; }
 #participant-team-name { overflow-wrap: anywhere; }
 #participant-teams-list, #participant-ranking, #participant-scores-list, #team-keys-list { max-width: 100%; }
+
+/* MAPA: la imagen se adapta al ancho del contenedor y los puntos quedan sobre la imagen */
+#admin-map-preview, #participant-map { width: 100%; height: auto; display: block; opacity: 0.8; }
+#admin-pins-overlay, #participant-pins-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
