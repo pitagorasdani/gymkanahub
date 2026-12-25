@@ -206,9 +206,11 @@ async function createTournament() {
 async function loadAdminData(tid) {
     if (!tid) return showView('home');
     await fetchNetwork();
-    const resV = await apiFetch(`/tournaments/${tid}/ranking-visibility/`);
-    const vis = await resV.json();
-    updateRankingButton(vis.visible);
+    try {
+        const resV = await apiFetch(`/tournaments/${tid}/ranking-visibility/`);
+        const vis = await resV.json();
+        updateRankingButton(vis.visible);
+    } catch (e) { console.warn("No se pudo obtener la visibilidad de la clasificacion."); }
     fetchAdminChallenges(tid);
     fetchAdminLeaderboard(tid);
     updateQR(tid);
@@ -527,9 +529,13 @@ async function selectParticipantTeam(gid) {
 // --- ADMIN: claves de los equipos ---
 async function loadTeamKeys(tid) {
     if (!tid) return showView('home');
-    const res = await apiFetch(`/tournaments/${tid}/team-keys/`);
-    const keys = await res.json();
     const list = document.getElementById('team-keys-list');
+    const res = await apiFetch(`/tournaments/${tid}/team-keys/`);
+    if (!res.ok) {
+        list.innerHTML = '<p style="color:var(--danger)">No se pudieron cargar las claves. Reinicia la aplicacion e intentalo de nuevo.</p>';
+        return;
+    }
+    const keys = await res.json();
     list.innerHTML = keys.map(k => `
         <div class="group-card" style="margin-bottom:8px">
             <div class="group-header"><span>${k.name}</span><strong style="font-size:1.4rem; letter-spacing:4px">${k.key}</strong></div>
@@ -540,4 +546,22 @@ async function regenerateKeys(tid) {
     if (!confirm('¿Regenerar todas las claves? Las claves anteriores dejaran de funcionar.')) return;
     await apiFetch(`/tournaments/${tid}/team-keys/regenerate/`, { method: 'POST' });
     await loadTeamKeys(tid);
+}
+
+// --- ADMIN: mostrar/ocultar clasificación ---
+async function toggleRanking() {
+    if (!currentTid || getRole() !== 'ADMIN') return;
+    const res = await apiFetch(`/tournaments/${currentTid}/ranking-visibility/`);
+    const data = await res.json();
+    const formData = new FormData();
+    formData.append('visible', !data.visible);
+    await apiFetch(`/tournaments/${currentTid}/ranking-visibility/`, { method: 'POST', body: formData });
+    updateRankingButton(!data.visible);
+}
+
+function updateRankingButton(visible) {
+    const btn = document.getElementById('btn-ranking-toggle');
+    if (btn) btn.innerText = visible
+        ? '👁 Clasificación: VISIBLE (pulsa para ocultar)'
+        : '👁 Clasificación: OCULTA (pulsa para mostrar)';
 }
