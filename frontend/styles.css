@@ -204,3 +204,12 @@ input:focus { border-color: var(--primary); background: rgba(255,255,255,0.08); 
 /* VISTA PARTICIPANTE (solo lectura) */
 .role-participant .delete-tourney-btn { display: none; }
 #participant-teams-list .group-card:hover, #participant-ranking .group-card:hover { border-color: var(--primary); }
+
+/* EVITA DESBORDES: nombres largos y puntos siempre visibles */
+.admin-grid > *, .home-grid > * { min-width: 0; }
+.group-card { overflow: hidden; }
+.group-header { flex-wrap: wrap; gap: 4px 8px; }
+.group-header span { overflow-wrap: anywhere; min-width: 0; }
+.group-header strong { white-space: nowrap; flex-shrink: 0; }
+#participant-team-name { overflow-wrap: anywhere; }
+#participant-teams-list, #participant-ranking, #participant-scores-list, #team-keys-list { max-width: 100%; }
