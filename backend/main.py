@@ -25,6 +25,7 @@ app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
 
 ADMIN_PIN = os.getenv("ADMIN_PIN", "2412")
 COLAB_PIN = os.getenv("COLAB_PIN", "3333")
+PARTICIPANT_PIN = os.getenv("PARTICIPANT_PIN", "4444")
 
 # token -> rol ("ADMIN" o "COLAB"). Las sesiones se pierden al reiniciar el servidor.
 SESSIONS = {}
@@ -36,6 +37,8 @@ def login(pin: str = Form(...)):
         role = "ADMIN"
     elif pin == COLAB_PIN:
         role = "COLAB"
+    elif pin == PARTICIPANT_PIN:
+        role = "PARTICIPANT"
     else:
         raise HTTPException(status_code=401, detail="PIN incorrecto")
     token = secrets.token_hex(16)
@@ -56,6 +59,31 @@ def require_admin(role: str = Depends(get_role)) -> str:
     return role
 
 
+def require_scorer(role: str = Depends(get_role)) -> str:
+    if role not in ("ADMIN", "COLAB"):
+        raise HTTPException(status_code=403, detail="No tienes permiso para puntuar")
+    return role
+
+
+def ranking_key(tid: int) -> str:
+    return f"ranking_visible_{tid}"
+
+
+def is_ranking_visible(db: Session, tid: int) -> bool:
+    row = db.query(models.Setting).filter(models.Setting.key == ranking_key(tid)).first()
+    return row is not None and row.value == "1"
+
+
+def set_ranking_visible(db: Session, tid: int, visible: bool) -> None:
+    key = ranking_key(tid)
+    row = db.query(models.Setting).filter(models.Setting.key == key).first()
+    if row:
+        row.value = "1" if visible else "0"
+    else:
+        db.add(models.Setting(key=key, value="1" if visible else "0"))
+    db.commit()
+
+
 @app.get("/")
 def root():
     return RedirectResponse(url="/static/index.html")
@@ -74,7 +102,7 @@ def get_local_ip():
 
 
 @app.get("/network-info/")
-def network_info(role: str = Depends(get_role)):
+def network_info(role: str = Depends(require_admin)):
     return {"local_ip": get_local_ip(), "port": 8000}
 
 
@@ -133,12 +161,42 @@ def delete_tournament(tid: int, db: Session = Depends(get_db), role: str = Depen
         raise HTTPException(status_code=500, detail=str(e))
 
 
+# --- VISIBILIDAD DE LA CLASIFICACIÓN ---
+@app.get("/tournaments/{tid}/ranking-visibility/")
+def get_ranking_visibility(tid: int, db: Session = Depends(get_db), role: str = Depends(get_role)):
+    tourney = db.query(models.Tournament).filter(models.Tournament.id == tid).first()
+    if not tourney: raise HTTPException(status_code=404)
+    return {"visible": is_ranking_visible(db, tid)}
+
+
+@app.post("/tournaments/{tid}/ranking-visibility/")
+def set_ranking_visibility(tid: int, visible: bool = Form(...), db: Session = Depends(get_db), role: str = Depends(require_admin)):
+    tourney = db.query(models.Tournament).filter(models.Tournament.id == tid).first()
+    if not tourney: raise HTTPException(status_code=404)
+    set_ranking_visible(db, tid, visible)
+    return {"visible": visible}
+
+
+# --- PUNTUACIONES DE UN EQUIPO (lectura) ---
+@app.get("/tournaments/{tid}/groups/{gid}/scores/")
+def get_group_scores(tid: int, gid: int, db: Session = Depends(get_db), role: str = Depends(get_role)):
+    group = db.query(models.Group).filter(models.Group.id == gid, models.Group.tournament_id == tid).first()
+    if not group: raise HTTPException(status_code=404)
+    scores = db.query(models.Score).filter(models.Score.group_id == gid).all()
+    return [{"challenge_id": s.challenge_id, "points": s.points} for s in scores]
+
+
 # --- CARGAR GRUPOS ---
 @app.get("/tournaments/{tid}/groups/")
 def get_groups(tid: int, challenge_num: int = None, active_only: bool = True, db: Session = Depends(get_db), role: str = Depends(get_role)):
+    tourney = db.query(models.Tournament).filter(models.Tournament.id == tid).first()
+    if not tourney: raise HTTPException(status_code=404)
     groups = db.query(models.Group).filter(models.Group.tournament_id == tid)
     if active_only: groups = groups.filter(models.Group.is_active == True)
     results = groups.all()
+    if role == "PARTICIPANT" and not is_ranking_visible(db, tid):
+        # Clasificación oculta: el participante solo ve la lista de equipos, sin puntuaciones
+        return [{"id": g.id, "name": g.name} for g in sorted(results, key=lambda x: x.name)]
     cid = None
     if challenge_num:
         ch = db.query(models.Challenge).filter(models.Challenge.tournament_id == tid, models.Challenge.number == challenge_num).first()
@@ -228,7 +286,7 @@ def get_challenges(tid: int, db: Session = Depends(get_db), role: str = Depends(
 
 
 @app.post("/score/")
-def add_score(group_id: int = Form(...), challenge_id: int = Form(...), points: int = Form(...), db: Session = Depends(get_db), role: str = Depends(get_role)):
+def add_score(group_id: int = Form(...), challenge_id: int = Form(...), points: int = Form(...), db: Session = Depends(get_db), role: str = Depends(require_scorer)):
     score = db.query(models.Score).filter(models.Score.group_id == group_id, models.Score.challenge_id == challenge_id).first()
     if points == 0:
         if score:

@@ -40,3 +40,9 @@ class Score(Base):
     group_id = Column(Integer, ForeignKey("groups.id"))
     challenge_id = Column(Integer, ForeignKey("challenges.id"))
     points = Column(Integer)
+
+
+class Setting(Base):
+    __tablename__ = "settings"
+    key = Column(String, primary_key=True)
+    value = Column(String)
