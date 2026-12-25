@@ -59,6 +59,10 @@ async function checkPin() {
         if (!res.ok) throw new Error("PIN incorrecto");
         const data = await res.json();
         sessionStorage.setItem('gymkana_token', data.token);
+        if (data.role === 'TEAM') {
+            sessionStorage.setItem('gymkana_team_gid', data.group_id);
+            sessionStorage.setItem('gymkana_team_tid', data.tournament_id);
+        }
         if (err) err.style.display = 'none';
         loginAs(data.role);
     } catch (e) {
@@ -72,7 +76,7 @@ function loginAs(role) {
     document.body.classList.remove('locked');
     document.getElementById('app-content').style.display = 'block';
     
-    document.body.classList.toggle('role-participant', role === 'PARTICIPANT');
+    document.body.classList.toggle('role-participant', role === 'TEAM');
     
     // Aplicar restricciones visuales inmediatas
     document.querySelectorAll('.admin-only').forEach(el => {
@@ -92,8 +96,12 @@ function showView(viewId, tid = null, extra = null) {
     if (getRole() === 'COLAB' && (viewId === 'home' || viewId === 'admin')) {
         return; // No permitimos la navegación
     }
-    // El participante es solo lectura: no accede a admin ni a puntuar
-    if (getRole() === 'PARTICIPANT' && (viewId === 'admin' || viewId === 'challenge')) {
+    // El equipo (clave propia) es solo lectura y solo accede a su vista
+    if (getRole() === 'TEAM' && (viewId === 'home' || viewId === 'admin' || viewId === 'challenge' || viewId === 'keys')) {
+        return;
+    }
+    // Las claves de equipos son solo del admin
+    if (getRole() !== 'ADMIN' && viewId === 'keys') {
         return;
     }
 
@@ -122,7 +130,9 @@ function showView(viewId, tid = null, extra = null) {
     } else if (viewId === 'challenge') {
         loadChallengePage(currentTid, extra || 1);
     } else if (viewId === 'participant') {
-        loadParticipantData(tid || currentTid);
+        loadParticipantData(tid || getTeamTid());
+    } else if (viewId === 'keys') {
+        loadTeamKeys(tid || currentTid);
     }
 }
 
@@ -147,7 +157,7 @@ async function loadTournaments() {
         const list = await res.json();
         const role = getRole();
         document.getElementById('tournaments-list').innerHTML = list.map(t => `
-            <div class="tourney-card ${t.id == currentTid ? 'active' : ''}" onclick="onTournamentClick(${t.id})">
+            <div class="tourney-card ${t.id == currentTid ? 'active' : ''}" onclick="showView('admin', ${t.id})">
                 <div class="card-glow"></div>
                 <button class="delete-tourney-btn" onclick="deleteTournament(event, ${t.id}, '${t.name.replace(/'/g, "\\'")}')" title="Eliminar Gymkana">🗑️</button>
                 <h3>${t.name}</h3>
@@ -409,9 +419,8 @@ function initApp() {
     const view = p.get('view'), tid = p.get('tid'), cnum = p.get('cnum');
     const role = getRole();
     
-    if (role === 'PARTICIPANT') {
-        if (currentTid) showView('participant', currentTid);
-        else showView('home');
+    if (role === 'TEAM') {
+        showView('participant', getTeamTid());
         return;
     }
     // Si somos colaboradores, forzamos vista de challenge
@@ -427,12 +436,12 @@ function initApp() {
 
 window.onload = () => {
     const role = getRole();
-    if (role && getToken()) {
+    if (role && getToken() && (role !== 'TEAM' || getTeamGid())) {
         document.getElementById('pin-overlay').style.display = 'none';
         document.getElementById('app-content').style.display = 'block';
         document.body.classList.remove('locked');
         
-        document.body.classList.toggle('role-participant', role === 'PARTICIPANT');
+        document.body.classList.toggle('role-participant', role === 'TEAM');
         
         // Aplicar restricciones visuales
         document.querySelectorAll('.admin-only').forEach(el => {
@@ -444,18 +453,19 @@ window.onload = () => {
 };
 
 
-// --- CLIC EN TORNEO SEGÚN ROL ---
-function onTournamentClick(tid) {
-    if (getRole() === 'PARTICIPANT') showView('participant', tid);
-    else showView('admin', tid);
+// --- EQUIPO (clave propia, solo lectura) ---
+function getTeamTid() { return sessionStorage.getItem('gymkana_team_tid'); }
+function getTeamGid() { return sessionStorage.getItem('gymkana_team_gid'); }
+
+function teamCard(g, showPoints) {
+    const mine = String(g.id) === String(getTeamGid());
+    const points = showPoints ? `<strong>${g.total_score} pts</strong>` : '';
+    const click = mine ? ` onclick="selectParticipantTeam(${g.id})" style="cursor:pointer"` : '';
+    return `<div class="group-card" style="margin-bottom:8px"${click}><div class="group-header"><span>${g.name}</span>${points}</div></div>`;
 }
 
-// --- PARTICIPANTE (solo lectura) ---
-let participantTid = null;
-
 async function loadParticipantData(tid) {
-    if (!tid) return showView('home');
-    participantTid = tid;
+    if (!tid) return;
     const resT = await apiFetch(`/tournaments/${tid}`);
     const tourney = await resT.json();
     const img = document.getElementById('participant-map');
@@ -464,9 +474,10 @@ async function loadParticipantData(tid) {
     const vis = await resV.json();
     const note = document.getElementById('participant-ranking-note');
     if (note) note.innerText = vis.visible
-        ? 'Clasificación visible (activada por el admin).'
-        : 'Clasificación oculta por el admin. Puedes ver la lista de equipos.';
+        ? 'Clasificación visible. Solo puedes ver las puntuaciones de tu equipo.'
+        : 'Clasificación oculta. Ves la lista de equipos y las puntuaciones de tu equipo.';
     await Promise.all([loadParticipantTeams(tid, vis.visible), loadParticipantChallenges(tid)]);
+    await selectParticipantTeam(getTeamGid());
 }
 
 async function loadParticipantTeams(tid, rankingVisible) {
@@ -475,17 +486,11 @@ async function loadParticipantTeams(tid, rankingVisible) {
     const list = document.getElementById('participant-teams-list');
     const ranking = document.getElementById('participant-ranking');
     if (rankingVisible) {
-        ranking.innerHTML = groups.map(g => `
-            <div class="group-card" style="margin-bottom:8px; cursor:pointer" onclick="selectParticipantTeam(${g.id})">
-                <div class="group-header"><span>${g.name}</span><strong>${g.total_score} pts</strong></div>
-            </div>`).join('');
+        if (ranking) ranking.innerHTML = groups.map(g => teamCard(g, true)).join('');
         if (list) list.innerHTML = '';
     } else {
         if (ranking) ranking.innerHTML = '';
-        if (list) list.innerHTML = groups.map(g => `
-            <div class="group-card" style="margin-bottom:8px; cursor:pointer" onclick="selectParticipantTeam(${g.id})">
-                <div class="group-header"><span>${g.name}</span></div>
-            </div>`).join('');
+        if (list) list.innerHTML = groups.map(g => teamCard(g, false)).join('');
     }
 }
 
@@ -501,13 +506,15 @@ async function loadParticipantChallenges(tid) {
 }
 
 async function selectParticipantTeam(gid) {
-    const resG = await apiFetch(`/tournaments/${participantTid}/groups/`);
+    if (String(gid) !== String(getTeamGid())) return; // solo las puntuaciones de su propio equipo
+    const tid = getTeamTid();
+    const resG = await apiFetch(`/tournaments/${tid}/groups/`);
     const groups = await resG.json();
     const g = groups.find(x => x.id === gid);
     document.getElementById('participant-team-name').innerText = g ? g.name : '';
-    const resS = await apiFetch(`/tournaments/${participantTid}/groups/${gid}/scores/`);
+    const resS = await apiFetch(`/tournaments/${tid}/groups/${gid}/scores/`);
     const scores = await resS.json();
-    const resC = await apiFetch(`/tournaments/${participantTid}/challenges/`);
+    const resC = await apiFetch(`/tournaments/${tid}/challenges/`);
     const challenges = await resC.json();
     const list = document.getElementById('participant-scores-list');
     list.innerHTML = challenges.sort((a,b) => a.number - b.number).map(c => {
@@ -517,20 +524,20 @@ async function selectParticipantTeam(gid) {
     }).join('');
 }
 
-// --- ADMIN: mostrar/ocultar clasificación ---
-async function toggleRanking() {
-    if (!currentTid || getRole() !== 'ADMIN') return;
-    const res = await apiFetch(`/tournaments/${currentTid}/ranking-visibility/`);
-    const data = await res.json();
-    const formData = new FormData();
-    formData.append('visible', !data.visible);
-    await apiFetch(`/tournaments/${currentTid}/ranking-visibility/`, { method: 'POST', body: formData });
-    updateRankingButton(!data.visible);
+// --- ADMIN: claves de los equipos ---
+async function loadTeamKeys(tid) {
+    if (!tid) return showView('home');
+    const res = await apiFetch(`/tournaments/${tid}/team-keys/`);
+    const keys = await res.json();
+    const list = document.getElementById('team-keys-list');
+    list.innerHTML = keys.map(k => `
+        <div class="group-card" style="margin-bottom:8px">
+            <div class="group-header"><span>${k.name}</span><strong style="font-size:1.4rem; letter-spacing:4px">${k.key}</strong></div>
+        </div>`).join('') || '<p>No hay equipos.</p>';
 }
 
-function updateRankingButton(visible) {
-    const btn = document.getElementById('btn-ranking-toggle');
-    if (btn) btn.innerText = visible
-        ? '👁 Clasificación: VISIBLE (pulsa para ocultar)'
-        : '👁 Clasificación: OCULTA (pulsa para mostrar)';
+async function regenerateKeys(tid) {
+    if (!confirm('¿Regenerar todas las claves? Las claves anteriores dejaran de funcionar.')) return;
+    await apiFetch(`/tournaments/${tid}/team-keys/regenerate/`, { method: 'POST' });
+    await loadTeamKeys(tid);
 }
