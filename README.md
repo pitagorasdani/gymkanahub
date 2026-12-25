@@ -21,7 +21,6 @@ Abrir http://127.0.0.1:8000
 - `DATABASE_URL`: URL de PostgreSQL. Si no está definida, se usa SQLite local `gymkana.db`.
 - `ADMIN_PIN`: PIN de administrador (por defecto `2412`). **Cámbialo en producción.**
 - `COLAB_PIN`: PIN de colaborador (por defecto `3333`). **Cámbialo en producción.**
-- `PARTICIPANT_PIN`: PIN de participante (solo lectura, por defecto `4444`). **Cámbialo en producción.**
 - `HOST` / `PORT`: host y puerto en local (por defecto `127.0.0.1:8000`).
 
 ## Despliegue en Alwaysdata
@@ -48,7 +47,8 @@ python download_gymkana_data.py
 ```
 
 ## Roles y permisos
-- **ADMIN**: control total (torneos, subida de CSV/mapas, puntuaciones, `/reset-all/`) y el botón para mostrar/ocultar la clasificación.
+- **ADMIN**: control total y páginas de administración, incluidas **claves de equipos** y el botón para mostrar/ocultar la clasificación.
 - **COLAB**: puede puntuar y consultar datos, pero no administrar.
-- **PARTICIPANT**: solo lectura. Ve el mapa con las pruebas, las puntuaciones de su equipo (página por equipo) y la lista de equipos. No ve los QR de árbitros ni los paneles de puntuaciones, y no puede escribir nada.
-- **Clasificación**: por defecto está **oculta**. El admin la muestra/oculta con el botón de la vista de administración. Con la clasificación oculta, el participante solo ve la lista de equipos (sin puntos); con ella visible, ve el ranking con puntuaciones.
+- **TEAM (equipos)**: cada equipo tiene su **clave aleatoria de 4 dígitos** (vista «Claves de equipos» del admin). Con su clave solo puede ver **las puntuaciones de su propio equipo**, el mapa de las pruebas y, si el admin la muestra, la clasificación. No puede ver las puntuaciones de otros equipos ni escribir nada.
+- **Claves de equipos**: el admin las consulta en la vista «Claves de equipos» y puede **regenerarlas todas** con un botón (las anteriores dejan de funcionar, para que no se repitan entre gymkanas).
+- **Clasificación**: por defecto **oculta**. Con clasificación oculta el equipo ve la lista de equipos (sin puntos); al mostrarla ve el ranking con puntuaciones.

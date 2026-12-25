@@ -25,32 +25,36 @@ app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
 
 ADMIN_PIN = os.getenv("ADMIN_PIN", "2412")
 COLAB_PIN = os.getenv("COLAB_PIN", "3333")
-PARTICIPANT_PIN = os.getenv("PARTICIPANT_PIN", "4444")
 
-# token -> rol ("ADMIN" o "COLAB"). Las sesiones se pierden al reiniciar el servidor.
+# token -> sesion: {"role": ...} y, si es un equipo, group_id/tournament_id
 SESSIONS = {}
 
 
 @app.post("/auth/login")
-def login(pin: str = Form(...)):
+def login(pin: str = Form(...), db: Session = Depends(get_db)):
     if pin == ADMIN_PIN:
-        role = "ADMIN"
+        session = {"role": "ADMIN"}
     elif pin == COLAB_PIN:
-        role = "COLAB"
-    elif pin == PARTICIPANT_PIN:
-        role = "PARTICIPANT"
+        session = {"role": "COLAB"}
     else:
-        raise HTTPException(status_code=401, detail="PIN incorrecto")
+        team_key = db.query(models.TeamKey).filter(models.TeamKey.key == pin).first()
+        if not team_key:
+            raise HTTPException(status_code=401, detail="PIN incorrecto")
+        session = {"role": "TEAM", "group_id": team_key.group_id, "tournament_id": team_key.tournament_id}
     token = secrets.token_hex(16)
-    SESSIONS[token] = role
-    return {"role": role, "token": token}
+    SESSIONS[token] = session
+    return {"role": session["role"], "token": token, "group_id": session.get("group_id"), "tournament_id": session.get("tournament_id")}
+
+
+def get_session(x_auth_token: str = Header(default="")) -> dict:
+    session = SESSIONS.get(x_auth_token)
+    if not session:
+        raise HTTPException(status_code=401, detail="No autenticado")
+    return session
 
 
 def get_role(x_auth_token: str = Header(default="")) -> str:
-    role = SESSIONS.get(x_auth_token)
-    if not role:
-        raise HTTPException(status_code=401, detail="No autenticado")
-    return role
+    return get_session(x_auth_token)["role"]
 
 
 def require_admin(role: str = Depends(get_role)) -> str:
@@ -65,6 +69,12 @@ def require_scorer(role: str = Depends(get_role)) -> str:
     return role
 
 
+def check_team_tournament(session: dict, tid: int) -> None:
+    if session["role"] == "TEAM" and session["tournament_id"] != tid:
+        raise HTTPException(status_code=403, detail="Acceso no permitido")
+
+
+# --- VISIBILIDAD DE LA CLASIFICACIÓN ---
 def ranking_key(tid: int) -> str:
     return f"ranking_visible_{tid}"
 
@@ -82,6 +92,29 @@ def set_ranking_visible(db: Session, tid: int, visible: bool) -> None:
     else:
         db.add(models.Setting(key=key, value="1" if visible else "0"))
     db.commit()
+
+
+# --- CLAVES ALEATORIAS DE EQUIPOS ---
+def generate_unique_key(db: Session) -> str:
+    existing = {r.key for r in db.query(models.TeamKey).all()}
+    while True:
+        key = "".join(secrets.choice("0123456789") for _ in range(4))
+        if key not in existing:
+            return key
+
+
+def ensure_team_keys(db: Session, tid: int) -> list:
+    groups = db.query(models.Group).filter(models.Group.tournament_id == tid).all()
+    result = []
+    for g in groups:
+        tk = db.query(models.TeamKey).filter(models.TeamKey.group_id == g.id).first()
+        if not tk:
+            tk = models.TeamKey(key=generate_unique_key(db), group_id=g.id, tournament_id=tid)
+            db.add(tk)
+            db.flush()
+        result.append({"group_id": g.id, "name": g.name, "key": tk.key})
+    db.commit()
+    return result
 
 
 @app.get("/")
@@ -126,12 +159,15 @@ def create_tournament(name: str = Form(...), num_groups: int = Form(...), num_ch
 
 
 @app.get("/tournaments/")
-def list_tournaments(db: Session = Depends(get_db), role: str = Depends(get_role)):
+def list_tournaments(db: Session = Depends(get_db), session: dict = Depends(get_session)):
+    if session["role"] == "TEAM":
+        raise HTTPException(status_code=403, detail="Acceso no permitido")
     return db.query(models.Tournament).all()
 
 
 @app.get("/tournaments/{tid}")
-def get_tournament(tid: int, db: Session = Depends(get_db), role: str = Depends(get_role)):
+def get_tournament(tid: int, db: Session = Depends(get_db), session: dict = Depends(get_session)):
+    check_team_tournament(session, tid)
     tourney = db.query(models.Tournament).filter(models.Tournament.id == tid).first()
     if not tourney: raise HTTPException(status_code=404)
     return tourney
@@ -161,9 +197,10 @@ def delete_tournament(tid: int, db: Session = Depends(get_db), role: str = Depen
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# --- VISIBILIDAD DE LA CLASIFICACIÓN ---
+# --- VISIBILIDAD DE LA CLASIFICACIÓN (endpoints) ---
 @app.get("/tournaments/{tid}/ranking-visibility/")
-def get_ranking_visibility(tid: int, db: Session = Depends(get_db), role: str = Depends(get_role)):
+def get_ranking_visibility(tid: int, db: Session = Depends(get_db), session: dict = Depends(get_session)):
+    check_team_tournament(session, tid)
     tourney = db.query(models.Tournament).filter(models.Tournament.id == tid).first()
     if not tourney: raise HTTPException(status_code=404)
     return {"visible": is_ranking_visible(db, tid)}
@@ -177,9 +214,32 @@ def set_ranking_visibility(tid: int, visible: bool = Form(...), db: Session = De
     return {"visible": visible}
 
 
+# --- CLAVES DE EQUIPOS (solo admin) ---
+@app.get("/tournaments/{tid}/team-keys/")
+def get_team_keys(tid: int, db: Session = Depends(get_db), role: str = Depends(require_admin)):
+    tourney = db.query(models.Tournament).filter(models.Tournament.id == tid).first()
+    if not tourney: raise HTTPException(status_code=404)
+    return ensure_team_keys(db, tid)
+
+
+@app.post("/tournaments/{tid}/team-keys/regenerate/")
+def regenerate_team_keys(tid: int, db: Session = Depends(get_db), role: str = Depends(require_admin)):
+    tourney = db.query(models.Tournament).filter(models.Tournament.id == tid).first()
+    if not tourney: raise HTTPException(status_code=404)
+    groups = db.query(models.Group).filter(models.Group.tournament_id == tid).all()
+    group_ids = [g.id for g in groups]
+    if group_ids:
+        db.query(models.TeamKey).filter(models.TeamKey.group_id.in_(group_ids)).delete(synchronize_session=False)
+        db.commit()
+    return ensure_team_keys(db, tid)
+
+
 # --- PUNTUACIONES DE UN EQUIPO (lectura) ---
 @app.get("/tournaments/{tid}/groups/{gid}/scores/")
-def get_group_scores(tid: int, gid: int, db: Session = Depends(get_db), role: str = Depends(get_role)):
+def get_group_scores(tid: int, gid: int, db: Session = Depends(get_db), session: dict = Depends(get_session)):
+    check_team_tournament(session, tid)
+    if session["role"] == "TEAM" and session["group_id"] != gid:
+        raise HTTPException(status_code=403, detail="Solo puedes ver las puntuaciones de tu equipo")
     group = db.query(models.Group).filter(models.Group.id == gid, models.Group.tournament_id == tid).first()
     if not group: raise HTTPException(status_code=404)
     scores = db.query(models.Score).filter(models.Score.group_id == gid).all()
@@ -188,14 +248,15 @@ def get_group_scores(tid: int, gid: int, db: Session = Depends(get_db), role: st
 
 # --- CARGAR GRUPOS ---
 @app.get("/tournaments/{tid}/groups/")
-def get_groups(tid: int, challenge_num: int = None, active_only: bool = True, db: Session = Depends(get_db), role: str = Depends(get_role)):
+def get_groups(tid: int, challenge_num: int = None, active_only: bool = True, db: Session = Depends(get_db), session: dict = Depends(get_session)):
+    check_team_tournament(session, tid)
     tourney = db.query(models.Tournament).filter(models.Tournament.id == tid).first()
     if not tourney: raise HTTPException(status_code=404)
     groups = db.query(models.Group).filter(models.Group.tournament_id == tid)
     if active_only: groups = groups.filter(models.Group.is_active == True)
     results = groups.all()
-    if role == "PARTICIPANT" and not is_ranking_visible(db, tid):
-        # Clasificación oculta: el participante solo ve la lista de equipos, sin puntuaciones
+    if session["role"] == "TEAM" and not is_ranking_visible(db, tid):
+        # Clasificación oculta: el equipo solo ve la lista de nombres, sin puntuaciones
         return [{"id": g.id, "name": g.name} for g in sorted(results, key=lambda x: x.name)]
     cid = None
     if challenge_num:
@@ -281,7 +342,8 @@ def update_location(tid: int, num: int, x: float = Form(...), y: float = Form(..
 
 
 @app.get("/tournaments/{tid}/challenges/")
-def get_challenges(tid: int, db: Session = Depends(get_db), role: str = Depends(get_role)):
+def get_challenges(tid: int, db: Session = Depends(get_db), session: dict = Depends(get_session)):
+    check_team_tournament(session, tid)
     return db.query(models.Challenge).filter(models.Challenge.tournament_id == tid).all()
 
 

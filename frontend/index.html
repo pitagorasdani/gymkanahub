@@ -107,6 +107,7 @@
 
                         <button class="audit-btn" onclick="showAudit()" style="margin-top:20px">🔍 REPASAR VOTOS (Matriz)</button>
                         <button class="primary-btn" onclick="toggleRanking()" id="btn-ranking-toggle" style="margin-top:20px">👁 Clasificación: comprobando...</button>
+                        <button class="primary-btn" onclick="showView('keys', currentTid)" style="margin-top:20px">🔑 Claves de equipos</button>
                     </section>
                     <section class="module admin-only">
                         <h2 class="module-title">ACCESO REMOTO (QR)</h2>
@@ -167,6 +168,21 @@
                     <div id="participant-ranking-note" style="font-size:0.7rem; color:var(--text-dim); margin-bottom:10px"></div>
                     <div id="participant-ranking" class="leaderboard-scroll"></div>
                 </section>
+            </div>
+        </main>
+        <main id="view-keys" class="view" style="display:none;">
+            <div class="home-grid">
+                <div class="module list-panel">
+                    <h2 class="module-title">CLAVES DE LOS EQUIPOS</h2>
+                    <p style="font-size:0.7rem; color:var(--text-dim)">Comparte cada clave con su equipo. Cada clave solo permite ver las puntuaciones de ese equipo.</p>
+                    <div id="team-keys-list"></div>
+                </div>
+                <div class="module create-panel">
+                    <h2 class="module-title">REGENERAR CLAVES</h2>
+                    <p style="font-size:0.7rem; color:var(--text-dim)">Genera claves nuevas para todos los equipos. Las anteriores dejan de funcionar, para que no se repitan entre gymkanas.</p>
+                    <button class="primary-btn" onclick="regenerateKeys(currentTid)">🔄 Regenerar todas las claves</button>
+                    <button class="primary-btn" onclick="showView('admin', currentTid)" style="margin-top:10px">Volver al panel</button>
+                </div>
             </div>
         </main>
     <script src="app.js"></script>

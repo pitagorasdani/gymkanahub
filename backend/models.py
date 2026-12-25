@@ -46,3 +46,11 @@ class Setting(Base):
     __tablename__ = "settings"
     key = Column(String, primary_key=True)
     value = Column(String)
+
+
+class TeamKey(Base):
+    __tablename__ = "team_keys"
+    id = Column(Integer, primary_key=True)
+    key = Column(String, unique=True, index=True)
+    group_id = Column(Integer, ForeignKey("groups.id"))
+    tournament_id = Column(Integer, ForeignKey("tournaments.id"))
