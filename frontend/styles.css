@@ -200,3 +200,7 @@ input:focus { border-color: var(--primary); background: rgba(255,255,255,0.08); 
     transform: scale(1.1);
 }
 .tag { font-size: 0.6rem; background: var(--primary); color: var(--bg-dark); padding: 3px 8px; border-radius: 4px; font-weight: 700; }
+
+/* VISTA PARTICIPANTE (solo lectura) */
+.role-participant .delete-tourney-btn { display: none; }
+#participant-teams-list .group-card:hover, #participant-ranking .group-card:hover { border-color: var(--primary); }

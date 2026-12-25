@@ -73,7 +73,7 @@
                     <h2 class="module-title">CONTROL DE GYMKANAS</h2>
                     <div id="tournaments-list" class="tourney-cards"></div>
                 </div>
-                <div class="module create-panel">
+                <div class="module create-panel admin-only">
                     <h2 class="module-title">GENERAR MISIÓN</h2>
                     <input type="text" id="new-t-name" placeholder="Nombre (ej: Gymkana 2A)">
                     <div class="row">
@@ -106,8 +106,9 @@
                         </div>
 
                         <button class="audit-btn" onclick="showAudit()" style="margin-top:20px">🔍 REPASAR VOTOS (Matriz)</button>
+                        <button class="primary-btn" onclick="toggleRanking()" id="btn-ranking-toggle" style="margin-top:20px">👁 Clasificación: comprobando...</button>
                     </section>
-                    <section class="module">
+                    <section class="module admin-only">
                         <h2 class="module-title">ACCESO REMOTO (QR)</h2>
                         <div class="qr-box"><canvas id="qr-canvas"></canvas></div>
                         <p id="qr-url-display" style="font-size:0.5rem; color:var(--primary); word-break:break-all; opacity:0.7; margin-top:5px"></p>
@@ -143,6 +144,31 @@
             <div id="challenge-groups-list" class="challenge-grid"></div>
         </main>
     </div>
+        <main id="view-participant" class="view" style="display:none;">
+            <div class="admin-grid">
+                <aside class="control-panel">
+                    <section class="module">
+                        <h2 class="module-title">EQUIPOS</h2>
+                        <div id="participant-teams-list"></div>
+                    </section>
+                </aside>
+                <main class="map-module">
+                    <div class="module">
+                        <h2 class="module-title">MAPA DE PRUEBAS</h2>
+                        <div class="map-wrapper"><img id="participant-map"><div id="participant-pins-overlay"></div></div>
+                    </div>
+                    <div class="module" style="margin-top:15px">
+                        <h2 class="module-title">PUNTUACIONES: <span id="participant-team-name">-</span></h2>
+                        <div id="participant-scores-list"></div>
+                    </div>
+                </main>
+                <section class="rank-panel module">
+                    <h2 class="module-title">CLASIFICACIÓN</h2>
+                    <div id="participant-ranking-note" style="font-size:0.7rem; color:var(--text-dim); margin-bottom:10px"></div>
+                    <div id="participant-ranking" class="leaderboard-scroll"></div>
+                </section>
+            </div>
+        </main>
     <script src="app.js"></script>
 </body>
 </html>

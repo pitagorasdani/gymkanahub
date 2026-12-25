@@ -72,6 +72,8 @@ function loginAs(role) {
     document.body.classList.remove('locked');
     document.getElementById('app-content').style.display = 'block';
     
+    document.body.classList.toggle('role-participant', role === 'PARTICIPANT');
+    
     // Aplicar restricciones visuales inmediatas
     document.querySelectorAll('.admin-only').forEach(el => {
         el.style.display = (role === 'ADMIN') ? '' : 'none';
@@ -89,6 +91,10 @@ function showView(viewId, tid = null, extra = null) {
     // Bloqueo de seguridad: Los colaboradores no pueden ir a Home o Admin
     if (getRole() === 'COLAB' && (viewId === 'home' || viewId === 'admin')) {
         return; // No permitimos la navegación
+    }
+    // El participante es solo lectura: no accede a admin ni a puntuar
+    if (getRole() === 'PARTICIPANT' && (viewId === 'admin' || viewId === 'challenge')) {
+        return;
     }
 
     document.querySelectorAll('.view').forEach(v => v.style.display = 'none');
@@ -115,6 +121,8 @@ function showView(viewId, tid = null, extra = null) {
         }, 3000);
     } else if (viewId === 'challenge') {
         loadChallengePage(currentTid, extra || 1);
+    } else if (viewId === 'participant') {
+        loadParticipantData(tid || currentTid);
     }
 }
 
@@ -139,7 +147,7 @@ async function loadTournaments() {
         const list = await res.json();
         const role = getRole();
         document.getElementById('tournaments-list').innerHTML = list.map(t => `
-            <div class="tourney-card ${t.id == currentTid ? 'active' : ''}" onclick="showView('admin', ${t.id})">
+            <div class="tourney-card ${t.id == currentTid ? 'active' : ''}" onclick="onTournamentClick(${t.id})">
                 <div class="card-glow"></div>
                 <button class="delete-tourney-btn" onclick="deleteTournament(event, ${t.id}, '${t.name.replace(/'/g, "\\'")}')" title="Eliminar Gymkana">🗑️</button>
                 <h3>${t.name}</h3>
@@ -188,6 +196,9 @@ async function createTournament() {
 async function loadAdminData(tid) {
     if (!tid) return showView('home');
     await fetchNetwork();
+    const resV = await apiFetch(`/tournaments/${tid}/ranking-visibility/`);
+    const vis = await resV.json();
+    updateRankingButton(vis.visible);
     fetchAdminChallenges(tid);
     fetchAdminLeaderboard(tid);
     updateQR(tid);
@@ -398,6 +409,11 @@ function initApp() {
     const view = p.get('view'), tid = p.get('tid'), cnum = p.get('cnum');
     const role = getRole();
     
+    if (role === 'PARTICIPANT') {
+        if (currentTid) showView('participant', currentTid);
+        else showView('home');
+        return;
+    }
     // Si somos colaboradores, forzamos vista de challenge
     if (role === 'COLAB') {
         if (view === 'challenge' && tid && cnum) showView('challenge', tid, cnum);
@@ -416,6 +432,8 @@ window.onload = () => {
         document.getElementById('app-content').style.display = 'block';
         document.body.classList.remove('locked');
         
+        document.body.classList.toggle('role-participant', role === 'PARTICIPANT');
+        
         // Aplicar restricciones visuales
         document.querySelectorAll('.admin-only').forEach(el => {
             el.style.display = (role === 'ADMIN') ? '' : 'none';
@@ -424,3 +442,95 @@ window.onload = () => {
         initApp();
     }
 };
+
+
+// --- CLIC EN TORNEO SEGÚN ROL ---
+function onTournamentClick(tid) {
+    if (getRole() === 'PARTICIPANT') showView('participant', tid);
+    else showView('admin', tid);
+}
+
+// --- PARTICIPANTE (solo lectura) ---
+let participantTid = null;
+
+async function loadParticipantData(tid) {
+    if (!tid) return showView('home');
+    participantTid = tid;
+    const resT = await apiFetch(`/tournaments/${tid}`);
+    const tourney = await resT.json();
+    const img = document.getElementById('participant-map');
+    if (img) img.src = tourney.map_url || '';
+    const resV = await apiFetch(`/tournaments/${tid}/ranking-visibility/`);
+    const vis = await resV.json();
+    const note = document.getElementById('participant-ranking-note');
+    if (note) note.innerText = vis.visible
+        ? 'Clasificación visible (activada por el admin).'
+        : 'Clasificación oculta por el admin. Puedes ver la lista de equipos.';
+    await Promise.all([loadParticipantTeams(tid, vis.visible), loadParticipantChallenges(tid)]);
+}
+
+async function loadParticipantTeams(tid, rankingVisible) {
+    const res = await apiFetch(`/tournaments/${tid}/groups/`);
+    const groups = await res.json();
+    const list = document.getElementById('participant-teams-list');
+    const ranking = document.getElementById('participant-ranking');
+    if (rankingVisible) {
+        ranking.innerHTML = groups.map(g => `
+            <div class="group-card" style="margin-bottom:8px; cursor:pointer" onclick="selectParticipantTeam(${g.id})">
+                <div class="group-header"><span>${g.name}</span><strong>${g.total_score} pts</strong></div>
+            </div>`).join('');
+        if (list) list.innerHTML = '';
+    } else {
+        if (ranking) ranking.innerHTML = '';
+        if (list) list.innerHTML = groups.map(g => `
+            <div class="group-card" style="margin-bottom:8px; cursor:pointer" onclick="selectParticipantTeam(${g.id})">
+                <div class="group-header"><span>${g.name}</span></div>
+            </div>`).join('');
+    }
+}
+
+async function loadParticipantChallenges(tid) {
+    const res = await apiFetch(`/tournaments/${tid}/challenges/`);
+    const challenges = await res.json();
+    const overlay = document.getElementById('participant-pins-overlay');
+    if (overlay) {
+        overlay.innerHTML = challenges.filter(c => c.x_pos !== null).map(c => `
+            <div class="map-pin" style="left:${c.x_pos}%; top:${c.y_pos}%">${c.number}</div>
+        `).join('');
+    }
+}
+
+async function selectParticipantTeam(gid) {
+    const resG = await apiFetch(`/tournaments/${participantTid}/groups/`);
+    const groups = await resG.json();
+    const g = groups.find(x => x.id === gid);
+    document.getElementById('participant-team-name').innerText = g ? g.name : '';
+    const resS = await apiFetch(`/tournaments/${participantTid}/groups/${gid}/scores/`);
+    const scores = await resS.json();
+    const resC = await apiFetch(`/tournaments/${participantTid}/challenges/`);
+    const challenges = await resC.json();
+    const list = document.getElementById('participant-scores-list');
+    list.innerHTML = challenges.sort((a,b) => a.number - b.number).map(c => {
+        const sc = scores.find(x => x.challenge_id === c.id);
+        const pts = sc ? sc.points : '-';
+        return `<div class="group-card" style="margin-bottom:8px"><div class="group-header"><span>Prueba ${c.number}</span><strong>${pts} pts</strong></div></div>`;
+    }).join('');
+}
+
+// --- ADMIN: mostrar/ocultar clasificación ---
+async function toggleRanking() {
+    if (!currentTid || getRole() !== 'ADMIN') return;
+    const res = await apiFetch(`/tournaments/${currentTid}/ranking-visibility/`);
+    const data = await res.json();
+    const formData = new FormData();
+    formData.append('visible', !data.visible);
+    await apiFetch(`/tournaments/${currentTid}/ranking-visibility/`, { method: 'POST', body: formData });
+    updateRankingButton(!data.visible);
+}
+
+function updateRankingButton(visible) {
+    const btn = document.getElementById('btn-ranking-toggle');
+    if (btn) btn.innerText = visible
+        ? '👁 Clasificación: VISIBLE (pulsa para ocultar)'
+        : '👁 Clasificación: OCULTA (pulsa para mostrar)';
+}
